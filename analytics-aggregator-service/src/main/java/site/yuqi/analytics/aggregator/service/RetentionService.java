@@ -128,28 +128,35 @@ public class RetentionService {
     @Scheduled(cron = "0 5 4 * * *", zone = "UTC")
     public void purgeOperationalState() {
         if (!enabled) return;
-        int inbox = jdbc.update("delete from public.analytics_kafka_inbox " +
-                "where processed_at < now() - make_interval(days => ?)", inboxRetainDays);
-        int throttle = jdbc.update("delete from public.analytics_visit_throttle where expires_at < now()");
-        int sessions5m = jdbc.update("delete from public.analytics_rollup_sessions " +
-                "where granularity = '5m' and bucket_time < now() - make_interval(days => ?)", retainDays);
-        int sessions1d = jdbc.update("delete from public.analytics_rollup_sessions " +
-                "where granularity = '1d' and bucket_time < now() - make_interval(days => ?)", rawRetainDays);
-        int outbox = jdbc.update("delete from public.analytics_event_outbox " +
-                "where status = 'SENT' and sent_at < now() - make_interval(days => ?)", outboxRetainDays);
-        int intentSnapshots = jdbc.update("delete from public.visitor_intent_snapshots " +
-                "where last_event < now() - make_interval(days => ?)", journeyRetainDays);
-        int journeySteps = jdbc.update("delete from public.visitor_journey_steps " +
-                "where event_time < now() - make_interval(days => ?)", journeyRetainDays);
-        int funnelSteps = jdbc.update("delete from public.funnel_steps " +
-                "where event_time < now() - make_interval(days => ?)", journeyRetainDays);
-        int sessions = jdbc.update("delete from public.sessions " +
-                "where last_event < now() - make_interval(days => ?)", journeyRetainDays);
+        int inbox = purgeBounded("public.analytics_kafka_inbox", "processed_at < now() - make_interval(days => ?)", inboxRetainDays);
+        int throttle = purgeBounded("public.analytics_visit_throttle", "expires_at < now()");
+        int sessions5m = purgeBounded("public.analytics_rollup_sessions", "granularity = '5m' and bucket_time < now() - make_interval(days => ?)", retainDays);
+        int sessions1d = purgeBounded("public.analytics_rollup_sessions", "granularity = '1d' and bucket_time < now() - make_interval(days => ?)", rawRetainDays);
+        int outbox = purgeBounded("public.analytics_event_outbox", "status = 'SENT' and sent_at < now() - make_interval(days => ?)", outboxRetainDays);
+        int intentSnapshots = purgeBounded("public.visitor_intent_snapshots", "last_event < now() - make_interval(days => ?)", journeyRetainDays);
+        int journeySteps = purgeBounded("public.visitor_journey_steps", "event_time < now() - make_interval(days => ?)", journeyRetainDays);
+        int funnelSteps = purgeBounded("public.funnel_steps", "event_time < now() - make_interval(days => ?)", journeyRetainDays);
+        int sessions = purgeBounded("public.sessions", "last_event < now() - make_interval(days => ?)", journeyRetainDays);
         log.info("{\"event\":\"operational_retention_done\",\"inbox\":{},\"throttle\":{}," +
                         "\"sessions5m\":{},\"sessions1d\":{},\"outbox\":{}," +
                         "\"intentSnapshots\":{},\"journeySteps\":{},\"funnelSteps\":{}," +
                         "\"sessions\":{}}",
                 inbox, throttle, sessions5m, sessions1d, outbox,
                 intentSnapshots, journeySteps, funnelSteps, sessions);
+    }
+
+    private int purgeBounded(String table, String predicate, Object... params) {
+        // Table/predicate are fixed internal constants, never request input.
+        int total = 0;
+        while (total < maxPerRun) {
+            Object[] args = java.util.Arrays.copyOf(params, params.length + 1);
+            int limit = Math.min(batchSize, maxPerRun - total);
+            args[params.length] = limit;
+            int n = jdbc.update("delete from " + table + " where ctid in (select ctid from " + table
+                    + " where " + predicate + " limit ? for update skip locked)", args);
+            total += n;
+            if (n < limit) break;
+        }
+        return total;
     }
 }

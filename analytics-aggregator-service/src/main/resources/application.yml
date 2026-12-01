@@ -91,6 +91,8 @@ springdoc:
     path: /swagger-ui.html
 
 analytics:
+  recovery:
+    kafka-probe-enabled: ${ANALYTICS_RECOVERY_KAFKA_PROBE_ENABLED:false}
   governance:
     enabled: ${ANALYTICS_GOVERNANCE_ENABLED:false}
     scheduled-archive-enabled: ${ANALYTICS_GOVERNANCE_SCHEDULED_ARCHIVE_ENABLED:false}

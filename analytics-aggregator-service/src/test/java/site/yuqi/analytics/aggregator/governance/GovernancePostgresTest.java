@@ -109,7 +109,7 @@ class GovernancePostgresTest {
 
     @BeforeEach
     void resetFixtures() {
-        jdbc.execute("truncate analytics_private.visitor_evidence_receipts, analytics_private.visitor_evidence_batches, "
+        jdbc.execute("truncate analytics_private.fact_archive_receipts, analytics_private.visitor_evidence_receipts, analytics_private.visitor_evidence_batches, "
                 + "public.behavior_events, analytics_private.behavior_events_raw, public.visitor_logs restart identity");
         jdbc.execute("truncate analytics_private.visitor_governance_maintenance");
         // Test-owner fixture reset deliberately demonstrates the documented owner bypass.
@@ -285,7 +285,8 @@ class GovernancePostgresTest {
             context.getBean(VisitorLogPersistService.class).persistBatch(List.of(raw), List.of(event));
             assertThat(count("visitor_evidence_receipts")).isEqualTo(before);
             var drained = send(client, base + "/api/internal/workers/drain?target=visitor-governance", "POST", null, true);
-            assertThat(EvidenceCodec.parse(drained.body())).isEqualTo(EvidenceCodec.parse("{\"status\":\"completed\",\"claimed\":0}"));
+            assertThat(EvidenceCodec.parse(drained.body())).isEqualTo(EvidenceCodec.parse(
+                    "{\"status\":\"completed\",\"claimed\":0,\"kafka\":{\"status\":\"SKIPPED\"}}"));
         }
     }
 
@@ -316,6 +317,11 @@ class GovernancePostgresTest {
             GovernanceWorker.class, WorkerRecoveryController.class})
     static class LocalHttpApplication {
         @Bean AnalyticsEventOutboxRelay outbox() { return mock(AnalyticsEventOutboxRelay.class); }
+        @Bean site.yuqi.analytics.aggregator.service.KafkaRecoveryProbe kafkaRecovery() {
+            return new site.yuqi.analytics.aggregator.service.KafkaRecoveryProbe(
+                    new org.springframework.boot.autoconfigure.kafka.KafkaProperties(),
+                    "analytics.raw.events", "test-disabled", false);
+        }
         @Bean
         javax.sql.DataSource dataSource() {
             String url = System.getenv("ANALYTICS_TEST_JDBC_URL");

@@ -96,7 +96,8 @@ class BehaviorEventAccessPostgresTest {
 
     @BeforeEach
     void seed() {
-        jdbc.execute("truncate behavior_events, analytics_private.behavior_events_raw, visitor_logs restart identity");
+        jdbc.execute("truncate analytics_private.fact_archive_receipts, behavior_events, "
+                + "analytics_private.behavior_events_raw, visitor_logs restart identity");
         Instant time = Instant.now().minusSeconds(60);
         var raw = new RawEvent("access-event", "access-test", "page_view", time, time,
                 "access-session", "access-anon", "https://example.test/project?private=value",

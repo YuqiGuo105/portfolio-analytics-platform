@@ -41,6 +41,11 @@ Senior/staff-level guarantees:
 The service intentionally optimizes for low managed-service cost: two Kafka
 topics, compact rollup tables, and cold-start tolerant scheduled jobs.
 
+Daily read-only reconciliation, private canonical fact archives, and bounded
+Kafka catch-up use the existing image and wake schedule. See the
+[maintenance runbook](docs/operations/analytics-maintenance.md) for retention,
+recovery tests, IAM boundaries, cost limits, and rollback instructions.
+
 ---
 
 ## Modules

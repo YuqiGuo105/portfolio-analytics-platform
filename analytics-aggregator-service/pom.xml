@@ -26,6 +26,18 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.google.cloud</groupId>
+            <artifactId>google-cloud-storage</artifactId>
+            <version>2.63.0</version>
+            <exclusions>
+                <!-- Keep the existing HTTP API JSON-only; storage uses JSON transport. -->
+                <exclusion>
+                    <groupId>com.fasterxml.jackson.dataformat</groupId>
+                    <artifactId>jackson-dataformat-xml</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
             <groupId>site.yuqi</groupId>
             <artifactId>analytics-common</artifactId>
         </dependency>
