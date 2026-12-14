@@ -96,7 +96,7 @@ class BehaviorEventAccessPostgresTest {
 
     @BeforeEach
     void seed() {
-        jdbc.execute("truncate analytics_private.fact_archive_receipts, behavior_events, "
+        jdbc.execute("truncate analytics_private.fact_archive_receipts, behavior_events, geo_time_rollups, "
                 + "analytics_private.behavior_events_raw, visitor_logs restart identity");
         Instant time = Instant.now().minusSeconds(60);
         var raw = new RawEvent("access-event", "access-test", "page_view", time, time,
@@ -180,11 +180,53 @@ class BehaviorEventAccessPostgresTest {
     void publicSummaryStillAggregatesWithoutExposingVisitorRecords() throws Exception {
         http.perform(get("/api/public/visits/summary").param("window", "7d"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totals.clicks").value(0))
                 .andExpect(jsonPath("$.totals.uniqueVisitors").value(1))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("access-session"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("access-event"))));
         http.perform(get("/api/public/visits/top-pages").param("window", "7d"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void summaryCountsHumanClicksAcrossGeographicLevelsAndRetainsLegacyClicks() throws Exception {
+        // The same interactions appear in every geographic projection, with
+        // different numbers of levels depending on the available location.
+        jdbc.update("""
+                insert into geo_time_rollups
+                  (site_id, bucket_time, granularity, geo_level, geo_area_id, event_type,
+                   country, device_type, is_bot, event_count)
+                select 'access-test', date_trunc('day', now()), '1d', level, level,
+                       name, 'US', 'mobile', bot, n
+                from (values ('content_open', 2, false),
+                             ('project_open', 1, false), ('search_result_clicked', 1, false),
+                             ('recommendation_click', 1, false), ('outbound_link_clicked', 1, false),
+                             ('content_impression', 10, false), ('read_progress', 4, false),
+                             ('content_open', 3, true), ('media_preview_start', 5, false),
+                             ('widget_opened', 2, false)) e(name,n,bot)
+                cross join (values ('GLOBAL'),('COUNTRY'),('REGION'),('METRO')) g(level)
+                """);
+        jdbc.update("""
+                insert into geo_time_rollups
+                  (site_id, bucket_time, granularity, geo_level, geo_area_id, event_type,
+                   country, device_type, event_count)
+                values ('access-test', now() - interval '1 day', '1d', 'GLOBAL', 'GLOBAL', 'click', '', 'mobile', 1),
+                       ('access-test', now() - interval '1 day', '1d', 'COUNTRY', 'CA', 'click', 'CA', 'mobile', 2),
+                       ('access-test', now() - interval '1 day', '1d', 'METRO', 'Ottawa', 'page_view', 'CA', 'desktop', 3),
+                       ('access-test', now() - interval '10 days', '1d', 'METRO', 'Paris', 'click', 'FR', 'desktop', 4),
+                       ('access-test', now(), '5m', 'GLOBAL', 'GLOBAL', 'content_open', 'US', 'desktop', 20),
+                       ('other-site', now(), '1d', 'GLOBAL', 'GLOBAL', 'content_open', 'US', 'desktop', 20)
+                """);
+        http.perform(get("/api/public/visits/summary").param("window", "7d"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totals.clicks").value(9))
+                .andExpect(jsonPath("$.totals.pageViews").value(3))
+                .andExpect(jsonPath("$.totals.uniqueVisitors").value(1));
+        for (String window : List.of("30d", "90d", "all")) {
+            http.perform(get("/api/public/visits/summary").param("window", window))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totals.clicks").value(13));
+        }
     }
 
     @Test

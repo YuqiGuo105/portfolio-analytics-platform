@@ -167,7 +167,7 @@ public class PublicVisitsController {
             @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
 
         WindowSpec ws = resolveWindow(window, days);
-        String cacheKey = "pub:summary:v2:" + ws.label;
+        String cacheKey = "pub:summary:v3:" + ws.label;
 
         ResponseCache.CacheResult result = cache.getOrLoad(cacheKey, () -> {
             String timeFilter = ws.allTime ? "" : "  and bucket_time >= ? ";
@@ -175,13 +175,25 @@ public class PublicVisitsController {
                     ? new Object[]{siteId}
                     : new Object[]{siteId, ws.timestampSince()};
 
-            Map<String, Object> totalsRow = jdbc.queryForMap(
-                    "select coalesce(sum(event_count), 0) as \"events\", " +
-                    "       coalesce(sum(event_count) filter (where event_type = 'click'), 0) as \"clicks\", " +
-                    "       coalesce(sum(event_count) filter (where event_type = 'page_view'), 0) as \"pageViews\" " +
-                    "from public.geo_time_rollups " +
-                    "where site_id = ? and granularity = '1d'" + timeFilter,
-                    base);
+            // A navigation is projected to multiple geographic levels. Count GLOBAL
+            // once per rollup key, falling back to older single-level records. Keep
+            // the existing event and page-view totals independent of click semantics.
+            Map<String, Object> totalsRow = jdbc.queryForMap("""
+                    with daily as (
+                        select event_type, is_bot, sum(event_count) as projected,
+                               sum(event_count) filter (where geo_level = 'GLOBAL') as worldwide
+                        from public.geo_time_rollups
+                        where site_id = ? and granularity = '1d' %s
+                        group by bucket_time, event_type, country, device_type, browser, os, is_bot
+                    )
+                    select coalesce(sum(projected), 0) as "events",
+                           coalesce(sum(coalesce(worldwide, projected)) filter (
+                               where not is_bot and event_type in (
+                                   'click', 'content_open', 'project_open', 'outbound_link_clicked',
+                                   'search_result_clicked', 'recommendation_click')), 0) as "clicks",
+                           coalesce(sum(projected) filter (where event_type = 'page_view'), 0) as "pageViews"
+                    from daily
+                    """.formatted(timeFilter), base);
 
             String visitorTimeFilter = ws.allTime ? "" : " and event_time >= ? ";
             Map<String, Object> uniqueVisitorsRow = jdbc.queryForMap(
